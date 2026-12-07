@@ -1,390 +1,99 @@
-# Distributed Rate Limiter with Priority Queue & Concurrency Control
+﻿# Distributed Rate Limiter with Priority Queue & Concurrency Control
 
-A high-performance, distributed rate-limiting service with priority-based scheduling built with FastAPI, Redis (simulated), and AsyncIO. This system implements custom data structures and algorithms from first principles to handle high-scale infrastructure workloads similar to AWS API Gateway and Cloudflare.
+A FastAPI service that enforces per-tenant request limits using a Redis-backed token bucket, with priority-aware handling and optional PostgreSQL-backed rate limiting.
 
-## Features
+## What it does
 
-- **Sliding Window Rate Limiting**: Precise rate limiting with O(1) space complexity per client
-- **Priority Queue Scheduling**: Binary min-heap with FIFO ordering within priority levels
-- **Multi-Tenant Fairness**: Isolated quotas and burst capacities per tenant
-- **Token Bucket**: Controlled burst traffic management
-- **Distributed Consistency**: Atomic operations across multiple API nodes
-- **High Performance**: >10,000 req/s throughput, <5ms p95 latency
+- Exposes HTTP endpoints to check/acquire rate-limit tokens and to wait for availability.
+- Supports request priority levels (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `BATCH`) that influence processing/limiting behavior.
+- Tracks and exposes metrics (per-tenant and global) and health status.
+- Includes admin endpoints to reset limits and inspect current configuration.
 
-## Architecture
+## Tech stack
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                     Client Applications                      │
-└────────────┬────────────────────────────────┬───────────────┘
-             │                                │
-             ▼                                ▼
-    ┌────────────────┐              ┌────────────────┐
-    │   API Node 1   │              │   API Node 2   │
-    │   (FastAPI)    │              │   (FastAPI)    │
-    └────────┬───────┘              └────────┬───────┘
-             │                                │
-             │         ┌────────────────┐    │
-             └────────►│   API Node 3   │◄───┘
-                       │   (FastAPI)    │
-                       └────────┬───────┘
-                                │
-                                ▼
-                    ┌───────────────────────┐
-                    │   Redis Simulator     │
-                    │  (Distributed State)  │
-                    └───────────────────────┘
-```
+- Python, FastAPI, Uvicorn
+- Redis (token bucket / distributed state)
+- PostgreSQL (SQLAlchemy async engine; DB-backed limiter component)
+- Pydantic / pydantic-settings
+- Pytest, pytest-asyncio, httpx (tests)
 
-## Core Algorithms
+## Project layout
 
-### 1. Sliding Window Counter
-- **Space Complexity**: O(1) per client
-- **Time Complexity**: O(1) for check and increment
-- Uses two buckets (current and previous) with weighted count calculation
-- Handles window boundaries precisely
+- `main.py` – FastAPI app and API routes (`/api/v1/*`, `/health`, metrics/reset endpoints)
+- `rate_limiter.py` – rate limiter implementations (Redis token bucket / PostgreSQL limiter)
+- `models.py` – request/response models and priority enum
+- `config.py` – settings loaded from environment (see code for fields)
+- `database.py` – async DB engine/session setup
+- `middleware.py` – logging/metrics middleware
+- `tests/` – test suite
+- `benchmark.py` – benchmarking script
 
-### 2. Binary Min-Heap Priority Queue
-- **Time Complexity**: O(log n) for insert, extract_min, decrease_key
-- Supports three priority levels: CRITICAL (0), HIGH (1), NORMAL (2)
-- Preserves FIFO ordering within same priority
-- Custom implementation using dynamic arrays
+## Setup
 
-### 3. Token Bucket
-- Allows controlled burst traffic
-- Refills at configured rate per tenant
-- Caps at burst_capacity
+### Prerequisites
 
-## Installation
+- Python 3.10+ (project includes `environment.yml`/`requirements.txt`)
+- Redis running and reachable
+- PostgreSQL running and reachable (for DB-backed components/migrations as configured)
+
+### Install
 
 ```bash
-# Clone the repository
-git clone https://github.com/pallavanand305/Distributed-Rate-Limiter-with-Priority-Queue-Concurrency-Control.git
-cd Distributed-Rate-Limiter-with-Priority-Queue-Concurrency-Control
-
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install dependencies
+python -m venv .venv
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
-## Quick Start
-
-### Start the Server
+Or with conda:
 
 ```bash
-# Run the FastAPI server
-python main.py
-
-# Or use uvicorn directly
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
+conda env create -f environment.yml
+conda activate <env-name>
 ```
 
-The API will be available at `http://localhost:8000`
+### Configure
 
-### API Documentation
+The app reads settings from environment variables / `.env` (via `pydantic-settings`, see `config.py`). Typical values include database and Redis connection settings and server host/port.
 
-Interactive API documentation is available at:
-- Swagger UI: `http://localhost:8000/docs`
-- ReDoc: `http://localhost:8000/redoc`
+## Run
 
-## API Endpoints
+```bash
+python main.py
+```
 
-### 1. Health Check
+Or directly with uvicorn:
+
+```bash
+uvicorn main:app --reload
+```
+
+The API will serve on the configured host/port (default in code: `0.0.0.0:8000`).
+
+## Usage example
+
+Acquire a rate-limit token:
+
+```bash
+curl -X POST "http://localhost:8000/api/v1/acquire" ^
+  -H "Content-Type: application/json" ^
+  -d "{\"tenant_id\":\"tenant-a\",\"user_id\":\"user-1\",\"priority\":\"HIGH\",\"tokens\":1,\"timeout\":0}"
+```
+
+Check health:
 
 ```bash
 curl http://localhost:8000/health
 ```
 
-Response:
-```json
-{
-  "status": "healthy",
-  "service": "distributed-rate-limiter"
-}
-```
-
-### 2. Rate Limit Check
-
-**POST** `/v1/rate-limit/check`
-
-Check if a request should proceed or be queued.
+Get metrics:
 
 ```bash
-curl -X POST http://localhost:8000/v1/rate-limit/check \
-  -H "Content-Type: application/json" \
-  -d '{
-    "tenant_id": "tenant1",
-    "client_id": "client123",
-    "priority": 2,
-    "request_data": {}
-  }'
+curl http://localhost:8000/api/v1/metrics
 ```
 
-Response (allowed):
-```json
-{
-  "allowed": true,
-  "remaining_quota": 95,
-  "reset_time": 1708531200.0,
-  "queued": false,
-  "queue_position": null
-}
-```
-
-Response (rate limited):
-```json
-{
-  "allowed": false,
-  "remaining_quota": 0,
-  "reset_time": 1708531200.0,
-  "queued": true,
-  "queue_position": 5
-}
-```
-
-### 3. Queue Status
-
-**GET** `/v1/queue/status?tenant_id={id}`
-
-Get queue depth and health metrics for a tenant.
+## Tests
 
 ```bash
-curl "http://localhost:8000/v1/queue/status?tenant_id=tenant1"
+pytest
 ```
-
-Response:
-```json
-{
-  "tenant_id": "tenant1",
-  "total_queued": 10,
-  "by_priority": {
-    "0": 2,
-    "1": 3,
-    "2": 5
-  },
-  "oldest_request_age_seconds": 5.2,
-  "average_wait_time_seconds": 2.8
-}
-```
-
-### 4. Tenant Configuration
-
-**PUT** `/v1/tenant/config`
-
-Update rate limits and burst settings for a tenant.
-
-```bash
-curl -X PUT http://localhost:8000/v1/tenant/config \
-  -H "Content-Type: application/json" \
-  -d '{
-    "tenant_id": "tenant1",
-    "rate_limit": 100,
-    "burst_capacity": 150,
-    "window_size_seconds": 60
-  }'
-```
-
-Response:
-```json
-{
-  "success": true,
-  "message": "Configuration updated successfully",
-  "applied_config": {
-    "tenant_id": "tenant1",
-    "rate_limit": 100,
-    "burst_capacity": 150,
-    "window_size_seconds": 60
-  }
-}
-```
-
-## Configuration
-
-### Default Tenant Configuration
-
-```python
-{
-    "rate_limit": 100,        # Requests per second
-    "burst_capacity": 150,    # Maximum burst requests
-    "window_size_seconds": 60 # Sliding window size
-}
-```
-
-### Redis Simulator
-
-The system uses a Redis simulator with configurable latency:
-
-```python
-redis = RedisSimulator(latency_ms=50)  # 50ms simulated latency
-```
-
-## Running Tests
-
-### All Tests
-
-```bash
-pytest tests/ -v
-```
-
-### Unit Tests
-
-```bash
-pytest tests/unit/ -v
-```
-
-### Property-Based Tests
-
-```bash
-pytest tests/property/ -v
-```
-
-### Integration Tests
-
-```bash
-pytest tests/integration/ -v
-```
-
-### Specific Test File
-
-```bash
-pytest tests/unit/test_sliding_window.py -v
-```
-
-## Running Benchmarks
-
-```bash
-python benchmark.py
-```
-
-Expected performance:
-- **Throughput**: >10,000 requests/second
-- **Latency**: p95 <5ms
-- **Memory**: <1KB per active client
-
-## Project Structure
-
-```
-.
-├── algorithms/
-│   ├── sliding_window.py    # Sliding window rate limiter
-│   ├── priority_queue.py    # Binary min-heap implementation
-│   └── token_bucket.py      # Token bucket algorithm
-├── storage/
-│   └── redis_simulator.py   # Redis simulator with latency
-├── tests/
-│   ├── unit/                # Unit tests
-│   ├── property/            # Property-based tests
-│   └── integration/         # Integration tests
-├── models.py                # Pydantic data models
-├── rate_limiter.py          # Rate limiter engine
-├── main.py                  # FastAPI application
-├── benchmark.py             # Performance benchmarks
-├── requirements.txt         # Python dependencies
-└── README.md               # This file
-```
-
-## Design Decisions
-
-### Sliding Window Algorithm
-
-We use a two-bucket sliding window approach:
-- **Precision**: Accurately handles window boundaries
-- **Efficiency**: O(1) space per client
-- **Trade-off**: Slight approximation at window transitions vs. perfect accuracy
-
-### Priority Queue
-
-Custom binary min-heap implementation:
-- **Control**: Full control over performance characteristics
-- **FIFO**: Sequence numbers ensure FIFO within priority levels
-- **Efficiency**: O(log n) operations
-
-### Token Bucket
-
-Allows burst traffic while maintaining average rate:
-- **Flexibility**: Handles legitimate traffic spikes
-- **Fairness**: Per-tenant burst capacities
-- **Simplicity**: Easy to reason about and configure
-
-## Fault Tolerance
-
-### Redis Failure Handling
-
-- Graceful degradation with 503 responses
-- Retry logic with exponential backoff
-- No data loss on temporary failures
-
-### Clock Skew
-
-- Tolerates up to 100ms clock skew between nodes
-- Uses weighted calculations for accuracy
-
-### Hot Keys
-
-- Atomic operations prevent race conditions
-- Lock-based consistency for concurrent updates
-
-## Scaling Strategy
-
-### Horizontal Scaling
-
-- Stateless API nodes
-- Shared Redis for distributed state
-- Load balancer for request distribution
-
-### Millions of Tenants
-
-- O(1) space per client
-- Lazy initialization of tenant state
-- TTL-based cleanup of inactive clients
-
-### Performance Optimization
-
-- Async I/O for non-blocking operations
-- Batch operations where possible
-- Minimal memory footprint
-
-## Testing Strategy
-
-### Property-Based Testing
-
-Uses Hypothesis for comprehensive input coverage:
-- 100+ iterations per property test
-- Validates universal correctness properties
-- Catches edge cases automatically
-
-### Unit Testing
-
-- Specific examples and edge cases
-- Window boundaries, empty states, exact limits
-- Error conditions and validation
-
-### Integration Testing
-
-- End-to-end flows
-- Multi-tenant scenarios
-- Distributed consistency
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests for new functionality
-5. Ensure all tests pass
-6. Submit a pull request
-
-## License
-
-MIT License - see LICENSE file for details
-
-## Acknowledgments
-
-Built as a demonstration of:
-- Custom data structure implementation
-- Distributed systems design
-- High-performance async Python
-- Property-based testing methodology
