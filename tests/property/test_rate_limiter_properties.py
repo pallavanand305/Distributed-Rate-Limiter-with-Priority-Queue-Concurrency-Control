@@ -5,7 +5,6 @@ Feature: distributed-rate-limiter
 """
 
 import pytest
-import asyncio
 from hypothesis import given, strategies as st, settings
 from algorithms.sliding_window import SlidingWindowCounter
 

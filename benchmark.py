@@ -11,13 +11,11 @@ Measures:
 import asyncio
 import time
 import statistics
-from typing import List
 import psutil
 import os
 
 from storage.redis_simulator import RedisSimulator
 from rate_limiter import RateLimiterEngine
-from algorithms.priority_queue import PriorityQueue
 
 
 class BenchmarkResults:
@@ -206,7 +204,7 @@ async def run_all_benchmarks():
     print("-" * 60)
     throughput = await benchmark_throughput(num_requests=10000, num_clients=100)
     print(f"   Throughput: {throughput:,.0f} requests/second")
-    print(f"   Target: >10,000 req/s")
+    print("   Target: >10,000 req/s")
     print(f"   Status: {'✅ PASS' if throughput > 10000 else '❌ FAIL'}")
     print()
     
@@ -218,7 +216,7 @@ async def run_all_benchmarks():
     print(f"   p95 latency: {latency_results['p95']:.2f} ms")
     print(f"   p99 latency: {latency_results['p99']:.2f} ms")
     print(f"   Total requests: {latency_results['total_requests']:,}")
-    print(f"   Target: p95 <5ms")
+    print("   Target: p95 <5ms")
     print(f"   Status: {'✅ PASS' if latency_results['p95'] < 5 else '❌ FAIL'}")
     print()
     
@@ -227,7 +225,7 @@ async def run_all_benchmarks():
     print("-" * 60)
     memory_per_client = benchmark_memory(num_clients=1000)
     print(f"   Memory per client: {memory_per_client:.2f} KB")
-    print(f"   Target: <1 KB per client")
+    print("   Target: <1 KB per client")
     print(f"   Status: {'✅ PASS' if memory_per_client < 1 else '❌ FAIL'}")
     print()
     

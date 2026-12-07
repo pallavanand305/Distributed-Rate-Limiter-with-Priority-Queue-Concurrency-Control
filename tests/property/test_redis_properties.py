@@ -1,5 +1,4 @@
-﻿import pytest
-import asyncio
+﻿import asyncio
 from hypothesis import given, strategies as st, settings
 from storage.redis_simulator import RedisSimulator
 

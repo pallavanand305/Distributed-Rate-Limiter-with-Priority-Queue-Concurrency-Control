@@ -1,5 +1,4 @@
-﻿import pytest
-from algorithms.token_bucket import TokenBucket
+﻿from algorithms.token_bucket import TokenBucket
 
 def test_zero_tokens_consumption():
     tb = TokenBucket(10.0, 100)
